@@ -1,0 +1,17 @@
+.vs/
+[Bb]in/
+[Oo]bj/
+dist/
+*.user
+*.suo
+*.log
+*.zip
+*.exe
+*.dll
+*.img
+*.elf
+*.melf
+*.gpt
+*.mbn
+*.tgz
+images/
