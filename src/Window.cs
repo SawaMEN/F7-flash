@@ -12,7 +12,7 @@ using System.Windows.Forms;
 using Timer=System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("Onyx Recovery")]
 [assembly: AssemblyProduct("Onyx Recovery for POCO F7")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 namespace Onyx {
 internal class View:Form {
     protected static readonly Color Ink=Color.FromArgb(22,31,44),Sub=Color.FromArgb(74,89,109),Page=Color.FromArgb(241,244,248),
@@ -76,7 +76,7 @@ internal sealed class MainWindow:View{
         get {
             var stamp=Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute),false)
                 .Cast<AssemblyInformationalVersionAttribute>().FirstOrDefault();
-            return "Onyx Recovery 1.2.0"+(stamp==null?"":"   /   "+stamp.InformationalVersion);
+            return "Onyx Recovery 1.3.0"+(stamp==null?"":"   /   "+stamp.InformationalVersion);
         }
     }
     internal MainWindow(){
@@ -93,10 +93,11 @@ internal sealed class MainWindow:View{
             tabs[i]=Btn(this,labels[i],24+204*i,92,201,40,Light,Sub,()=>Switch(index));
             screens[i]=Block(this,24,143,862,157,White);
         }
-        Txt(this,"1.2.0    /    onyx",766,92,119,40,10,Sub).TextAlign=ContentAlignment.MiddleRight;
+        Txt(this,"1.3.0    /    onyx",766,92,119,40,10,Sub).TextAlign=ContentAlignment.MiddleRight;
         var home=screens[0];
-        Txt(home,"Переход из EDL без стирания данных",19,9,815,33,13,Ink,true);
-        Txt(home,"Закройте MiFlash и Phoenix. Оставьте один телефон. Зажмите Громкость −, нажмите «Перезапуск EDL» и держите кнопку до экрана Fastboot или окончания ожидания. Для перезапуска не нужны дополнительные файлы.",19,41,825,56,10,Sub);
+        Txt(home,"Диагностика загрузки и слотов A/B",19,7,535,36,13,Ink,true);
+        Btn(home,"Проверить Android (ADB)",560,6,281,39,Light,Ink,CheckAndroid);
+        Txt(home,"Android — разрешите отладку по USB. Fastboot — проверьте флаги обоих слотов. Не меняйте слот вручную в OrangeFox. В EDL закройте MiFlash и удерживайте Громкость − при перезапуске.",19,46,825,52,10,Sub);
         Btn(home,"Перезапуск EDL",19,102,200,40,Yellow,Ink,Reset);
         Btn(home,"Сведения EDL",229,102,176,40,Light,Ink,Chip);
         Btn(home,"Проверить Fastboot",415,102,224,40,Light,Ink,CheckPhone);
@@ -298,7 +299,12 @@ internal sealed class MainWindow:View{
         if(Usb.Scan().Edl.Count>0)return gone?"Телефон вернулся в 9008. Fastboot не появился.":"Телефон по-прежнему в EDL. Сохраните журнал.";
         return "Fastboot не подтверждён. Проверьте экран и драйвер Android Bootloader Interface.";
     }
-    void CheckPhone(){if(NeedTools())Run("Читаю сведения Fastboot без записи.",ct=>Phone(ct).Inspect(true).Description);}
+    void CheckAndroid(){
+        if(!NeedTools())return;
+        if(!File.Exists(Path.Combine(tools,"adb.exe"))){State("Выберите папку Platform-Tools с adb.exe и fastboot.exe.");return;}
+        Run("Читаю свойства Android без root и перезагрузки.",ct=>Phone(ct).AndroidReport(folder));
+    }
+    void CheckPhone(){if(NeedTools())Run("Читаю сведения Fastboot без записи.",ct=>Phone(ct).SlotReport());}
     void Loader(){
         if(!NeedTools())return;
         Run("Переход из ADB или fastbootd.",ct=>{

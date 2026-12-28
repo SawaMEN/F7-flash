@@ -73,6 +73,56 @@ internal sealed class Android{
         log(d.Description);log("Разделы vbmeta и pvmfw в обоих слотах   /   подтверждено "+d.Layout.Count+" из 4.");
         return d;
     }
+    string Prop(string id,string name){
+        var r=Tool(true,false,"-s",id,"shell","getprop",name);
+        string v=r.Ok?r.Text.Trim():"";
+        return Regex.IsMatch(v,@"\A[A-Za-z0-9._-]{1,100}\z")?v:"?";
+    }
+    internal string AndroidReport(string rom){
+        Guard.Require(Find()==null,"Обнаружен Fastboot. Для него выберите «Проверить Fastboot».");
+        string id=Single(Tool(true,false,"devices").Must("Поиск ADB"),true);
+        Guard.Require(id!=null,"Включите отладку по USB и подтвердите доступ на экране телефона.");
+        Guard.Require(Prop(id,"ro.product.device")=="onyx","ADB не подтвердил модель onyx.");
+        string suffix=Prop(id,"ro.boot.slot_suffix");
+        string slot=suffix=="_a"?"A":suffix=="_b"?"B":"?";
+        string build=Prop(id,"ro.build.version.incremental");
+        string locked=Prop(id,"ro.boot.flash.locked");
+        string boot=Prop(id,"sys.boot_completed");
+        string avb=Prop(id,"ro.boot.verifiedbootstate");
+        Guard.Require(Single(Tool(true,false,"devices").Must("Проверка ADB"),true)==id,"Изменилось подключение ADB.");
+        log("onyx   /   "+build+"   /   запущенный слот "+slot);
+        log("Загрузчик по данным Android   /   "+(locked=="0"?"открыт":locked=="1"?"закрыт":"?")+"   /   Verified Boot "+avb);
+        log("Загрузка Android завершена   /   "+(boot=="1"?"да":"не подтверждено"));
+        var m=Regex.Match(build,@"^OS[0-9]+(?:\.[0-9]+){3}\.[A-Z]OL(MI|EU|RU|TR|ID|TW|JP)XM$");
+        if(m.Success)log("Регион установленной сборки   /   "+m.Groups[1].Value+"   /   заводской регион не проверен");
+        if(rom!=null){
+            using(var pkg=new Package(rom,false)){
+                log("Выбранная ROM   /   "+pkg.Build);
+                if(m.Success && pkg.Region!=m.Groups[1].Value)return "Регионы установленной и выбранной прошивки различаются. Остановитесь. Слот не меняйте.";
+                log(build==pkg.Build?"Номера сборок совпадают.":"Совпадение сборок не подтверждено. Не смешивайте образы.");
+            }
+        }
+        log("Состояние второго слота по этим свойствам Android определить нельзя. Сохраните журнал перед изменениями.");
+        return "Запущенный слот "+slot+". Не переключайте слот вручную в OrangeFox. Для проверки флагов A/B нужен Fastboot.";
+    }
+    internal static string Flags(string successful,string bad,string retries){
+        string state=bad=="yes"?"помечен незагрузочным":
+            successful=="no"?"успешная загрузка не подтверждена":
+            successful=="yes"&&bad=="no"?"есть отметка успешной загрузки":"недостаточно данных";
+        return state+"   /   successful="+(successful??"?")+"   /   unbootable="+(bad??"?")+"   /   retry="+(retries??"?");
+    }
+    internal string SlotReport(){
+        var d=Inspect(true);
+        if(d.Mode!="no")return "Для чтения флагов A/B нужен Fastboot загрузчика. Слот не меняйте.";
+        var rows=new List<string>();
+        foreach(string slot in new[]{"a","b"}){
+            rows.Add("Слот "+slot.ToUpperInvariant()+"   /   "+Flags(Get(d.Id,"slot-successful:"+slot),
+                Get(d.Id,"slot-unbootable:"+slot),Get(d.Id,"slot-retry-count:"+slot)));
+        }
+        Guard.Require(Find()==d.Id && Get(d.Id,"current-slot")==d.Slot,"Изменилось устройство или активный слот.");
+        foreach(string row in rows)log(row);
+        return "Активный слот "+(d.Slot??"?")+". Флаги A/B в журнале. Они не гарантируют загрузку. Слот вручную не меняйте.";
+    }
     internal void Loader(){
         if(Find()!=null){
             var d=Inspect(false);Tool(false,false,"-s",d.Id,"reboot","bootloader").Must("Перезапуск");

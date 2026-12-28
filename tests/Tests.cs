@@ -293,7 +293,40 @@ internal class Tests{
             Reject<InvalidDataException>(()=>{using(var p=new Package(root,false)){}},"EDL probe rejects wrong ROM");
         }
     }
+    sealed class AdbMock:IExec{
+        internal string Model="onyx",Slot="_b";
+        public Reply Run(string exe,string[] a,bool write,Action<string> echo,int timeout){
+            if(write)throw new Exception("Unexpected write");
+            if(a[0]=="devices")return new Reply{Text=exe.EndsWith("adb.exe")?"List of devices attached\nSERIAL7\tdevice":""};
+            if(!exe.EndsWith("adb.exe")||a.Length!=5||a[0]!="-s"||a[1]!="SERIAL7"||a[2]!="shell"||a[3]!="getprop")
+                throw new Exception("Unexpected ADB operation");
+            string v=a[4];
+            return new Reply{Text=v=="ro.product.device"?Model:v=="ro.boot.slot_suffix"?Slot:
+                v=="ro.build.version.incremental"?"OS3.0.301.0.WOLEUXM":v=="ro.boot.flash.locked"?"0":"1"};
+        }
+    }
+    static void Slots(){
+        var adb=new AdbMock();var lines=new List<string>();
+        var app=new Android("test",adb,lines.Add);
+        Check(app.AndroidReport(null).Contains("слот B"),"Running Android B");
+        Check(lines.Any(x=>x.Contains(" EU "))&&!lines.Any(x=>x.Contains("SERIAL7")),"Installed region and privacy");
+        using(var w=new WorkDir()){
+            Directory.CreateDirectory(Path.Combine(w.PathName,"images"));
+            File.WriteAllText(Path.Combine(w.PathName,"misc.txt"),"device=onyx\nbuild_number=OS3.0.2.0.WOLRUXM\n");
+            Check(app.AndroidReport(w.PathName).Contains("различаются"),"Region mismatch offline");
+        }
+        adb.Slot="x";Check(app.AndroidReport(null).Contains("слот ?"),"Unreported slot");
+        adb.Model="zorn";Reject<InvalidDataException>(()=>app.AndroidReport(null),"Reject other Android");
+        Check(Android.Flags("yes","yes","0").Contains("незагрузочным"),"Bad flag wins");
+        Check(Android.Flags(null,null,null).Contains("недостаточно"),"Unknown flags");
+        Check(Android.Flags("no","no","3").Contains("не подтверждена"),"No previous success");
+        var fb=new Mock();lines.Clear();
+        new Android("test",fb,lines.Add).SlotReport();
+        Check(lines.Count(x=>x.StartsWith("Слот "))==2 && fb.History.Count(a=>a.Last().StartsWith("slot-"))==6,"Both slots queried");
+        Check(fb.Writes==0 && fb.History.All(a=>a[0]=="devices"||a[2]=="getvar"),"Fastboot read only");
+    }
     public static void Main(){
+        Slots();
         Transport();Geometry();FastTests();DiagnosticPackage();
         var zip=Environment.GetEnvironmentVariable("ONYX_QDL_ZIP");
         if(!string.IsNullOrEmpty(zip))using(var d=new WorkDir())Check(File.Exists(QdlFiles.Extract(zip,d.PathName)),"Verified official QDL Windows release archive");
