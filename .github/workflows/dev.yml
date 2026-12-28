@@ -1,0 +1,87 @@
+name: Dev
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile .NET Framework and run offline tests
+        shell: cmd
+        run: call build.cmd test
+      - name: Package portable build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist, portable | Out-Null
+          Copy-Item bin/OnyxRecovery.exe dist/
+          Copy-Item bin/OnyxRecovery.exe, README.txt portable/
+          $version = [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path bin/OnyxRecovery.exe).Path).Version
+          @("Onyx Recovery $version", "Dev $env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT", "Commit $env:GITHUB_SHA") | Set-Content portable/BUILD.txt
+          Compress-Archive -Path portable/* -DestinationPath dist/OnyxRecovery-Dev.zip
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content SHA256SUMS.txt -Encoding ascii
+          Move-Item SHA256SUMS.txt dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dev
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    concurrency:
+      group: onyx-dev-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-dev
+          path: dist
+      - name: Refresh the single Dev prerelease
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          unzip -p OnyxRecovery-Dev.zip OnyxRecovery.exe | cmp - OnyxRecovery.exe
+          latest=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "Skipping an older commit"
+            exit 0
+          fi
+          notes="Windows x64 · .NET Framework 4.8 · сборка $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT
+          Коммит [$GITHUB_SHA]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA) · [Результаты тестов]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID)
+
+          Для POCO F7 (25053PC47G). ZIP содержит EXE и инструкцию. Прямая запись зависит от разрешений устройства. Перед прошивкой сохраните данные."
+          files=(OnyxRecovery.exe OnyxRecovery-Dev.zip SHA256SUMS.txt)
+          if gh release view dev >/dev/null 2>&1; then
+            gh release upload dev "${files[@]}" --clobber
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release edit dev --title Dev --prerelease --notes "$notes"
+          else
+            gh release create dev "${files[@]}" --target "$GITHUB_SHA" --title Dev --prerelease --notes "$notes"
+          fi
+          gh release view dev --json url,assets --jq '{url, files: [.assets[].name]}'
