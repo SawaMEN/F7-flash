@@ -103,15 +103,18 @@ internal sealed class Package:IDisposable{
         if(File.Exists(anti))Anti=Guard.Number(Guard.Text(anti).Trim());
         else Guard.Require(!sums.ContainsKey("anti_version.txt"),"Отсутствует anti_version.txt.");
     }
-    internal FileStream Hold(string name){
+    internal FileStream Hold(string name){Guard.Require(name==Path.GetFileName(name),"Недопустимый путь.");return HoldPath(Path.Combine(Images,name));}
+    internal FileStream HoldPath(string path){
+        string name=Path.GetFileName(path);
         Guard.Require(Regex.IsMatch(name,@"\A[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+\z"),"Недопустимое имя файла.");
         FileStream s;
         if(!held.TryGetValue(name,out s)){
-            string path=Path.Combine(Images,name);Guard.Regular(path);
+            Guard.Regular(path);
             s=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
             held.Add(name,s);Verified=false;
             Guard.Require(s.Length>0 && (name!="super.img" || s.Length>=1073741824),"Обрезан файл "+name);
         }
+        Guard.Require(string.Equals(s.Name,Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase),"Два разных файла с именем "+name);
         s.Position=0;return s;
     }
     internal void FastFiles(){

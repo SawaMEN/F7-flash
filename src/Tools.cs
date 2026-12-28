@@ -104,11 +104,14 @@ internal sealed class Qdl{
     internal Qdl(IExec exec,string exe,Action<string> log){this.exec=exec;this.exe=exe;this.log=log;}
     internal static string Serial(Usb usb){usb.Only();return @"--serial=\\.\"+usb.Port;}
     internal static string Reason(Reply r){
-        if(Regex.IsMatch(r.Text,@"(?i)authentication (?:is )?(required|failed)|authorization (?:is )?(required|failed)|only nop and sig|not authorized|need(?:s)? (?:to )?auth|signature (?:is )?required|requires? auth|auth(?:entication)? error"))
-            return "Запрошена авторизация производителя. Операция остановлена, обход не выполняется.";
         if(Regex.IsMatch(r.Text,@"(?i)signature verification failed|image authentication failed|image verification failed|invalid signature|status 0x21\b"))
             return "Телефон отверг программатор. Возможны несовместимая версия, подпись или защита от отката.";
+        if(Regex.IsMatch(r.Text,@"(?i)authentication (?:is )?(required|failed)|authorization (?:is )?(required|failed)|only nop and sig|not authorized|need(?:s)? (?:to )?auth|signature (?:is )?required|requires? auth|auth(?:entication)? error"))
+            return "Запрошена авторизация производителя. Операция остановлена, обход не выполняется.";
         if(!r.Ok){
+            if(Regex.IsMatch(r.Text,@"(?i)access is denied|permission denied|access denied"))return "Доступ к порту или файлу запрещён. Закройте другие программы и проверьте права доступа.";
+            if(Regex.IsMatch(r.Text,@"(?i)timed? ?out|timeout"))return "Истекло время ожидания ответа. Код "+r.Code+". Проверьте подключение USB и журнал.";
+            if(Regex.IsMatch(r.Text,@"(?i)failed to (?:open|initialize) (?:ufs|storage)|ufs initialization failed"))return "Firehose сообщил об ошибке инициализации UFS. Проверьте совместимость программатора.";
             if(Regex.IsMatch(r.Text,@"(?i)sahara"))return "Не завершён обмен Sahara. Проверьте программатор, питание и USB. Это не доказывает требование аккаунта.";
             if(Regex.IsMatch(r.Text,@"(?i)firehose|NAK"))return "Firehose не подтвердил операцию. Точную причину смотрите в журнале.";
             return "Ошибка QDL. Код "+r.Code+". Подробности в журнале.";

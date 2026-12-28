@@ -85,16 +85,55 @@ internal sealed class EdlPlan{
         Guard.Require(item.Start>=6 && item.Count>0 && (ulong)item.Start+item.Count<=uint.MaxValue,"Повреждён диапазон раздела.");
         return item;
     }
-    internal static string GetProgrammer(Package pkg){
-        var candidates=new[]{"prog_firehose_ddr.elf","prog_firehose_ddr.melf","prog_firehose.elf","prog_firehose.melf","prog_ufs_firehose_ddr.elf"};
-        string prog=candidates.FirstOrDefault(x=>File.Exists(Path.Combine(pkg.Images,x)));
-        Guard.Require(prog!=null,"В images нет штатного программатора Firehose. Нужен оригинальный совместимый пакет onyx от производителя.");
-        var elf=pkg.Hold(prog);
-        Guard.Require(elf.Length>=4096 && elf.ReadByte()==127 && elf.ReadByte()=='E' && elf.ReadByte()=='L' && elf.ReadByte()=='F',"Не распознан ELF программатора.");
-        return Path.Combine(pkg.Images,prog);
+    static bool IsProgrammer(string path){
+        return Regex.IsMatch(Path.GetFileName(path),@"\Aprog_(?:ufs_)?firehose(?:_ddr)?\.m?elf\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     }
-    internal EdlPlan(Package pkg,string temp){
-        Rom=pkg;Programmer=GetProgrammer(pkg);
+    static string Discover(string root,Action<string> log,System.Threading.CancellationToken token){
+        var pending=new Stack<string>();pending.Push(root);
+        var found=new List<string>();int count=0;
+        while(pending.Count>0){
+            string dir=pending.Pop();Guard.Regular(dir);
+            foreach(string path in Directory.EnumerateFileSystemEntries(dir)){
+                token.ThrowIfCancellationRequested();
+                Guard.Require(++count<=20000,"Слишком много файлов. Выберите папку одной прошивки.");
+                var flags=File.GetAttributes(path);
+                if((flags&FileAttributes.ReparsePoint)!=0)continue;
+                if((flags&FileAttributes.Directory)!=0){pending.Push(path);continue;}
+                if(IsProgrammer(path)){
+                    found.Add(path);if(log!=null)log("Кандидат Firehose   /   "+path.Substring(root.Length));
+                }else if(log!=null && Regex.IsMatch(path,@"(?i)\.m?elf\z"))
+                    log("Другой ELF   /   "+Path.GetFileName(path));
+            }
+        }
+        Guard.Require(found.Count>0,"В ROM и подпапках не найден prog_firehose*.elf или .melf поддерживаемого имени. Выберите штатный Firehose для onyx отдельно.");
+        Guard.Require(found.Count==1,"Найдено несколько программаторов. Сверьте список в журнале и нажмите «Выбрать файл».");
+        return found[0];
+    }
+    internal static string GetProgrammer(Package pkg,string selected=null,Action<string> log=null,System.Threading.CancellationToken token=default(System.Threading.CancellationToken)){
+        string path=selected==null?Discover(pkg.Root,log,token):Path.GetFullPath(selected);
+        Guard.Require(IsProgrammer(path),"Нужно штатное имя prog_firehose или prog_ufs_firehose с возможным суффиксом _ddr и расширением .elf или .melf.");
+        Guard.Require(!path.StartsWith(@"\\") && path.Length<250 && !path.Any(c=>c>127),"Поместите программатор в короткий локальный путь латиницей.");
+        for(var dir=Directory.GetParent(path);dir!=null;dir=dir.Parent)Guard.Regular(dir.FullName);
+        var elf=pkg.HoldPath(path);
+        if(log!=null)log("Firehose   /   "+path+"   /   "+elf.Length+" байт");
+        Guard.Require(elf.Length>=4096 && elf.Length<=67108864,"Размер Firehose вне диапазона 4 КиБ – 64 МиБ.");
+        var h=new byte[64];
+        Guard.Require(elf.Read(h,0,h.Length)==64 && h[0]==127 && h[1]==69 && h[2]==76 && h[3]==70,"Нет заголовка ELF.");
+        bool wide=h[4]==2;
+        Guard.Require((wide||h[4]==1)&&h[5]==1&&h[6]==1,"Неизвестный класс, порядок байтов или версия ELF.");
+        Guard.Require(BitConverter.ToUInt16(h,18)==(wide?183:40),"Ожидается ELF для ARM или AArch64.");
+        long pos=wide?BitConverter.ToInt64(h,32):BitConverter.ToUInt32(h,28);
+        int size=BitConverter.ToUInt16(h,wide?54:42),n=BitConverter.ToUInt16(h,wide?56:44);
+        Guard.Require(pos>=(wide?64:52) && size==(wide?56:32) && n>0 && pos<=elf.Length-(long)n*size,"Повреждена таблица сегментов ELF.");
+        if(log!=null){
+            log((wide?"ELF64 AArch64":"ELF32 ARM")+"   /   сегментов "+n+"   /   подпись и совместимость не подтверждены");
+            elf.Position=0;
+            using(var sha=System.Security.Cryptography.SHA256.Create())log("Firehose SHA-256   /   "+Guard.Hex(sha.ComputeHash(elf)));
+        }
+        elf.Position=0;return path;
+    }
+    internal EdlPlan(Package pkg,string temp,string selected=null,Action<string> log=null,System.Threading.CancellationToken token=default(System.Threading.CancellationToken)){
+        Rom=pkg;Programmer=GetProgrammer(pkg,selected,log,token);
         var allowed=Allowed(pkg.Steps);
         for(uint u=0;u<6;u++){
             string input=Path.Combine(pkg.Images,"rawprogram"+u+".xml");

@@ -12,7 +12,7 @@ using System.Windows.Forms;
 using Timer=System.Windows.Forms.Timer;
 [assembly: AssemblyTitle("Onyx Recovery")]
 [assembly: AssemblyProduct("Onyx Recovery for POCO F7")]
-[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 namespace Onyx {
 internal class View:Form {
     protected static readonly Color Ink=Color.FromArgb(22,31,44),Sub=Color.FromArgb(74,89,109),Page=Color.FromArgb(241,244,248),
@@ -64,7 +64,8 @@ internal sealed class MainWindow:View{
     readonly ComboBox market;
     CancellationTokenSource active;
     bool writing,scanning;
-    string lastUsb,folder,tools;
+    string lastUsb,folder,tools,selectedProg;
+    readonly Label progText;
     const string Google="https://developer.android.com/tools/releases/platform-tools";
     [STAThread]static void Main(){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
@@ -75,7 +76,7 @@ internal sealed class MainWindow:View{
         get {
             var stamp=Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute),false)
                 .Cast<AssemblyInformationalVersionAttribute>().FirstOrDefault();
-            return "Onyx Recovery 1.1.1"+(stamp==null?"":"   /   "+stamp.InformationalVersion);
+            return "Onyx Recovery 1.2.0"+(stamp==null?"":"   /   "+stamp.InformationalVersion);
         }
     }
     internal MainWindow(){
@@ -92,7 +93,7 @@ internal sealed class MainWindow:View{
             tabs[i]=Btn(this,labels[i],24+204*i,92,201,40,Light,Sub,()=>Switch(index));
             screens[i]=Block(this,24,143,862,157,White);
         }
-        Txt(this,"1.1.1    /    onyx",766,92,119,40,10,Sub).TextAlign=ContentAlignment.MiddleRight;
+        Txt(this,"1.2.0    /    onyx",766,92,119,40,10,Sub).TextAlign=ContentAlignment.MiddleRight;
         var home=screens[0];
         Txt(home,"Переход из EDL без стирания данных",19,9,815,33,13,Ink,true);
         Txt(home,"Закройте MiFlash и Phoenix. Оставьте один телефон. Зажмите Громкость −, нажмите «Перезапуск EDL» и держите кнопку до экрана Fastboot или окончания ожидания. Для перезапуска не нужны дополнительные файлы.",19,41,825,56,10,Sub);
@@ -101,8 +102,11 @@ internal sealed class MainWindow:View{
         Btn(home,"Проверить Fastboot",415,102,224,40,Light,Ink,CheckPhone);
         Btn(home,"В загрузчик",649,102,192,40,Light,Ink,Loader);
         var edl=screens[1];
-        Txt(edl,"Прямая запись через Qualcomm 9008",19,8,817,36,13,Ink,true);
-        Txt(edl,"Нужен оригинальный пакет onyx с совместимым Firehose. «Проверить доступ» читает разметку без записи во флеш-память. Если телефон требует авторизацию, работа остановится.",19,42,823,52,10,Sub);
+        Txt(edl,"Firehose для onyx",19,5,220,36,12,Ink,true);
+        progText=Txt(edl,"Автопоиск в ROM и подпапках",238,5,602,36,10,Sub);progText.AutoEllipsis=true;
+        Btn(edl,"Найти в ROM",19,48,197,40,Light,Ink,()=>ScanProgrammer(null));
+        Btn(edl,"Выбрать файл",226,48,207,40,Light,Ink,PickProgrammer);
+        Txt(edl,"Используйте только оригинал Xiaomi. Проверка ELF не подтверждает подпись.",443,40,398,58,9.5f,Sub);
         Btn(edl,"Проверить ROM",19,102,197,40,Light,Ink,()=>DoEdl(0));
         Btn(edl,"Проверить доступ",226,102,207,40,Yellow,Ink,()=>DoEdl(1));
         Btn(edl,"Получить QDL",443,102,171,40,Light,Ink,GetQdl);
@@ -116,7 +120,7 @@ internal sealed class MainWindow:View{
         options=Block(this,24,310,862,107,White);
         Btn(options,"Выбрать ROM",14,9,202,39,Light,Ink,PickRom);
         folderText=Txt(options,"Распакованный пакет с папкой images",228,9,364,39,9.5f,Sub);folderText.AutoEllipsis=true;
-        Txt(options,"Регион",599,9,67,39,10,Sub);
+        Txt(options,"Телефон",590,9,76,39,9,Sub);
         market=new ComboBox{Location=new Point(667,15),Width=177,FlatStyle=FlatStyle.Flat,DropDownStyle=ComboBoxStyle.DropDownList};
         market.Items.AddRange(new object[]{"MI  Global","EU  Европа","RU  Россия","ID  Индонезия","TR  Турция","TW  Тайвань","JP  Япония"});options.Controls.Add(market);
         Btn(options,"Выбрать fastboot.exe",14,58,202,39,Light,Ink,PickTools);
@@ -183,9 +187,39 @@ internal sealed class MainWindow:View{
     void PickRom(){
         using(var d=new OpenFileDialog{Title="Выберите misc.txt или flash_all.bat из распакованного ROM",Filter="Файлы пакета Xiaomi|misc.txt;flash_all.bat",RestoreDirectory=true}){
             if(d.ShowDialog(this)!=DialogResult.OK)return;
-            folder=Path.GetDirectoryName(d.FileName);folderText.Text=folder;market.SelectedIndex=-1;
-            State("Укажите заводской регион телефона. Не определяйте его по языку интерфейса.");
+            folder=null;market.SelectedIndex=-1;selectedProg=null;
+            progText.Text="Автопоиск в ROM и подпапках";folderText.Text="Выберите ROM";
+            try{
+                using(var p=new Package(Path.GetDirectoryName(d.FileName),false)){
+                    folder=p.Root;folderText.Text="ROM "+p.Region+"   /   "+p.Build;
+                    Note(folderText.Text+"   /   "+folder);
+                    State("Укажите исходный регион телефона отдельно. Порт 9008 его не сообщает.");
+                }
+            }catch(Exception e){State(e.Message);Note(e.Message);}
         }
+    }
+    void PickProgrammer(){
+        if(!NeedRom(false))return;
+        using(var d=new OpenFileDialog{Title="Штатный Firehose Xiaomi для onyx",Filter="Firehose|prog*firehose*.elf;prog*firehose*.melf",RestoreDirectory=true}){
+            if(d.ShowDialog(this)==DialogResult.OK)ScanProgrammer(d.FileName);
+        }
+    }
+    void ScanProgrammer(string path){
+        if(!NeedRom(false))return;
+        selectedProg=null;progText.Text="Автопоиск в ROM и подпапках";
+        Run("Проверка Firehose на ПК без обращения к телефону.",ct=>{
+            using(var p=new Package(folder,false)){
+                string file=EdlPlan.GetProgrammer(p,path,Note,ct);
+                p.Verify(ct,Progress);
+                Post(()=>{selectedProg=path;progText.Text=(path==null?"Авто":"Вручную")+"   /   "+Path.GetFileName(file);});
+                return "Структура ELF проверена. Сверьте SHA-256 в журнале с доверенным источником.";
+            }
+        });
+    }
+    bool AllowRead(string file){
+        return (bool)Invoke(new Func<bool>(()=>!active.IsCancellationRequested &&
+            MessageBox.Show(this,"Загрузить в ОЗУ телефона и запросить чтение GPT?\n\n"+file+"\n\nПроверьте источник и SHA-256 в журнале. Используйте только оригинал Xiaomi для onyx. Запись требует отдельного подтверждения.",
+            "Доступ к устройству",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes));
     }
     void PickTools(){
         using(var d=new OpenFileDialog{Title="Выберите оригинальный fastboot.exe из Google Platform-Tools",Filter="Google Fastboot|fastboot.exe",RestoreDirectory=true}){
@@ -274,7 +308,7 @@ internal sealed class MainWindow:View{
     }
     void CheckRegion(Package p,string region){
         Note("onyx   /   "+p.Build+"   /   anti "+p.Anti);
-        Guard.Require(region==null||p.Region==region,"Исходный регион и пакет ROM не совпадают.");
+        Guard.Require(region==null||p.Region==region,"Выбран регион телефона "+region+", пакет ROM "+p.Region+". Проверьте исходную версию.");
         if(!p.HasSums)Note("В пакете нет md5sum.xml. До записи сверьте архив с источником вручную.");
     }
     bool Consent(Package p,bool edl,string info){
@@ -290,21 +324,23 @@ internal sealed class MainWindow:View{
     void DoEdl(int mode){
         if(!NeedRom(mode!=0)||!QdlConsent())return;
         string region=market.SelectedIndex<0?null:market.Text.Substring(0,2);
-        if(mode!=0 && MessageBox.Show(this,"Для проверки доступа штатный Firehose из ROM будет загружен в ОЗУ телефона. Будет прочитана таблица разделов. Используйте только оригинальный пакет для 25053PC47G. Продолжить?",
-            "Доступ к устройству",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         Run("Подготовка EDL.",ct=>{
             using(var work=new WorkDir())using(var p=new Package(folder, mode!=1)){
-                CheckRegion(p,region);Qdl q=GetEngine(work,ct);
+                CheckRegion(p,region);
                 if(mode==1){
-                    string prog=EdlPlan.GetProgrammer(p);p.Verify(ct,Progress);
+                    string prog=EdlPlan.GetProgrammer(p,selectedProg,Note,ct);p.Verify(ct,Progress);
+                    if(!AllowRead(prog))return "Чтение отменено.";
+                    var reader=GetEngine(work,ct);
                     State("Проверяю разрешение на чтение GPT. Записи нет.");
-                    var u=Usb.Wait(ct,Note);u.Same(Usb.Scan());q.TestAccess(u,prog,work.PathName);
+                    var u=Usb.Wait(ct,Note);u.Same(Usb.Scan());reader.TestAccess(u,prog,work.PathName);
                     return "Firehose разрешил чтение GPT. Возможность записи ещё не подтверждена.";
                 }
-                var plan=new EdlPlan(p,work.PathName);
+                var plan=new EdlPlan(p,work.PathName,selectedProg,Note,ct);
                 Note("Выбрано разделов для восстановления   /   "+plan.Items.Count+". GPT, FRP, userdata и metadata исключены.");
                 Note(string.Join(", ",plan.Items.Select(x=>x.Label)));
-                p.Verify(ct,Progress);State("Симуляция QDL без записи во флеш-память.");
+                p.Verify(ct,Progress);
+                if(mode==2&&!AllowRead(plan.Programmer))return "Чтение отменено.";
+                Qdl q=GetEngine(work,ct);State("Симуляция QDL без записи во флеш-память.");
                 if(mode==0){q.Dry(plan);return "Пакет прошёл симуляцию QDL. Доступ телефона к записи не проверялся.";}
                 q.Flash(plan,Usb.Wait(ct,Note),Usb.Scan,()=>Consent(p,true,"Разметка совпала. Выбрано разделов — "+plan.Items.Count+". GPT и userdata исключены. "+(p.HasSums?"Суммы сверены.":"Нет списка MD5.")),ct);
                 Progress(100,"QDL подтвердил запись");return "QDL сообщил об окончании записи. Проверьте загрузку на телефоне.";

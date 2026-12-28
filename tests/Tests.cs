@@ -154,7 +154,7 @@ internal class Tests{
                 f.Write(h,0,h.Length);f.SetLength(step.FileName=="super.img"?1073741864L:1048576);
             }
         }
-        using(var f=File.Create(Path.Combine(dir,"prog_firehose_ddr.elf"))){f.Write(new byte[]{127,69,76,70},0,4);f.SetLength(4096);}
+        using(var f=File.Create(Path.Combine(dir,"prog_firehose_ddr.elf"))){WriteElf(f);}
         var names=new[]{"super","abl_a","xbl_a","boot_a","init_boot_a","vendor_boot_a","vbmeta_a"};
         for(uint lun=0;lun<6;lun++){
             uint sector=6;
@@ -225,6 +225,10 @@ internal class Tests{
             }
         }
     }
+    static void WriteElf(FileStream f){
+        var b=new byte[4096];b[0]=127;b[1]=69;b[2]=76;b[3]=70;b[4]=2;b[5]=1;b[6]=1;
+        b[18]=183;b[32]=64;b[54]=56;b[56]=1;f.Write(b,0,b.Length);
+    }
     static void DiagnosticPackage(){
         using(var work=new WorkDir()){
             string root=work.PathName;
@@ -233,7 +237,7 @@ internal class Tests{
             var dir=Directory.CreateDirectory(Path.Combine(root,"images")).FullName;
             string prog=Path.Combine(dir,"prog_firehose_ddr.elf");
             using(var f=File.Create(prog)){
-                f.Write(new byte[]{127,69,76,70},0,4);f.SetLength(4096);
+                WriteElf(f);
             }
             foreach(string kind in new[]{"missing","unknown"}){
                 if(kind=="unknown")File.WriteAllText(Path.Combine(root,"flash_all.bat"),"unrecognized");
@@ -244,6 +248,47 @@ internal class Tests{
                 }
             }
             Reject<InvalidDataException>(()=>{using(var p=new Package(root)){}},"Write rejects unknown BAT");
+            Check(Qdl.Reason(new Reply{Text="image authentication failed",Code=1}).Contains("подпись"),"Image rejection before account inference");
+            Check(Qdl.Reason(new Reply{Text="failed to initialize UFS",Code=1}).Contains("UFS"),"UFS failure");
+            string nested=Path.Combine(Directory.CreateDirectory(Path.Combine(root,"service","ufs")).FullName,"prog_firehose.melf");
+            File.Move(prog,nested);
+            File.Copy(nested,Path.Combine(dir,"XblRamdump.elf"));
+            using(var p=new Package(root,false)){
+                string logs="";
+                Check(p.Region=="RU","ROM region");
+                Check(EdlPlan.GetProgrammer(p,null,x=>logs+=x)==nested && logs.Contains("SHA-256") && logs.Contains("AArch64"),"Recursive scan and ELF details");
+                Reject<InvalidDataException>(()=>EdlPlan.GetProgrammer(p,Path.Combine(dir,"XblRamdump.elf")),"Reject unrelated ELF");
+                Reject<OperationCanceledException>(()=>EdlPlan.GetProgrammer(p,null,null,new CancellationToken(true)),"Cancel scan");
+            }
+            File.Copy(nested,prog);
+            using(var p=new Package(root,false)){
+                Reject<InvalidDataException>(()=>EdlPlan.GetProgrammer(p),"Ambiguous Firehose");
+                Check(EdlPlan.GetProgrammer(p,prog)==prog,"Manual selection");
+            }
+            File.Delete(prog);
+            using(var outside=new WorkDir()){
+                string manual=Path.Combine(outside.PathName,"prog_firehose_ddr.elf");
+                File.Move(nested,manual);
+                using(var p=new Package(root,false)){
+                    Reject<InvalidDataException>(()=>EdlPlan.GetProgrammer(p),"Absent Firehose");
+                    Check(EdlPlan.GetProgrammer(p,manual)==manual,"External ELF");
+                    p.Verify(None,(n,s)=>{});
+                    Check(p.Verified,"External structure verified");
+                }
+                string sums=Path.Combine(root,"md5sum.xml");
+                File.WriteAllText(sums,"<root><digests><digest name='prog_firehose_ddr.elf'>"+new string('0',32)+"</digest></digests></root>");
+                using(var p=new Package(root,false)){
+                    EdlPlan.GetProgrammer(p,manual);
+                    Reject<InvalidDataException>(()=>p.Verify(None,(n,s)=>{}),"Reject external checksum mismatch");
+                }
+                File.Delete(sums);
+                byte[] bad=File.ReadAllBytes(manual);
+                foreach(int i in new[]{56,18,4,0}){
+                    byte orig=bad[i];bad[i]=0;File.WriteAllBytes(manual,bad);bad[i]=orig;
+                    using(var p=new Package(root,false))
+                        Reject<InvalidDataException>(()=>EdlPlan.GetProgrammer(p,manual),"Reject malformed ELF at "+i);
+                }
+            }
             File.WriteAllText(meta,"device=other\nbuild_number=OS3.0.2.0.WOLRUXM\n");
             Reject<InvalidDataException>(()=>{using(var p=new Package(root,false)){}},"EDL probe rejects wrong ROM");
         }
