@@ -71,8 +71,15 @@ internal sealed class MainWindow:View{
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
         using(var form=new MainWindow())Application.Run(form);
     }
+    static string BuildName {
+        get {
+            var stamp=Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute),false)
+                .Cast<AssemblyInformationalVersionAttribute>().FirstOrDefault();
+            return "Onyx Recovery 1.1.1"+(stamp==null?"":"   /   "+stamp.InformationalVersion);
+        }
+    }
     internal MainWindow(){
-        SuspendLayout();Setup(new Size(910,662),"Onyx Recovery 1.1.1   /   POCO F7");
+        SuspendLayout();Setup(new Size(910,662),BuildName+"   /   POCO F7");
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         var header=Block(this,0,0,910,77,Ink);
         var icon=Txt(header,"F7",24,15,49,47,18,Ink,true);icon.BackColor=Yellow;icon.TextAlign=ContentAlignment.MiddleCenter;
@@ -122,7 +129,7 @@ internal sealed class MainWindow:View{
         Txt(this,"Журнал",24,490,216,34,11,Ink,true);Btn(this,"Сохранить журнал",676,490,210,34,Page,Blue,SaveLog);
         log=new TextBox{Bounds=new Rectangle(24,529,862,113),BackColor=Ink,ForeColor=Color.FromArgb(227,235,244),
             Font=new Font("Consolas",9.5f),ReadOnly=true,Multiline=true,MaxLength=500000,ScrollBars=ScrollBars.Vertical,BorderStyle=BorderStyle.FixedSingle};Controls.Add(log);
-        Switch(0);Shown+=(s,e)=>{Note("Onyx Recovery 1.1.1. Запись отключена до подтверждения.");timer.Start();Monitor();};
+        Switch(0);Shown+=(s,e)=>{Note(BuildName+". Запись отключена до подтверждения.");timer.Start();Monitor();};
         timer.Tick+=(s,e)=>Monitor();
         FormClosing+=(s,e)=>{if(active!=null){e.Cancel=true;if(!writing)active.Cancel();else MessageBox.Show(this,"Дождитесь завершения записи. Не отключайте телефон.");}else timer.Stop();};
         FormClosed+=(s,e)=>timer.Dispose();ResumeLayout(true);
@@ -170,7 +177,7 @@ internal sealed class MainWindow:View{
     void SaveLog(){
         using(var d=new SaveFileDialog{Filter="Текстовый журнал|*.txt",FileName="Onyx-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".txt",RestoreDirectory=true}){
             if(d.ShowDialog(this)!=DialogResult.OK)return;
-            try{File.WriteAllText(d.FileName,"Onyx Recovery 1.1.1\r\n"+log.Text,new UTF8Encoding(true));}catch(Exception e){MessageBox.Show(this,e.Message);}
+            try{File.WriteAllText(d.FileName,BuildName+Environment.NewLine+log.Text,new UTF8Encoding(true));}catch(Exception e){MessageBox.Show(this,e.Message);}
         }
     }
     void PickRom(){

@@ -18,6 +18,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Stamp the executable with Dev build and commit
+        shell: pwsh
+        run: |
+          $id = "Dev #$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT / $($env:GITHUB_SHA.Substring(0, 7))"
+          '[assembly: System.Reflection.AssemblyInformationalVersion("' + $id + '")]' | Set-Content src/DevStamp.cs -Encoding ascii
       - name: Compile .NET Framework and run offline tests
         shell: cmd
         run: call build.cmd test
@@ -84,4 +89,8 @@ jobs:
           else
             gh release create dev "${files[@]}" --target "$GITHUB_SHA" --title Dev --prerelease --notes "$notes"
           fi
+          check=$(mktemp -d)
+          gh release download dev --dir "$check"
+          for file in "${files[@]}"; do cmp "$file" "$check/$file"; done
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/dev" --jq .object.sha)" = "$GITHUB_SHA"
           gh release view dev --json url,assets --jq '{url, files: [.assets[].name]}'
